@@ -111,23 +111,24 @@ const cryptSymbols = {
 };
 */
 const cryptSymbols = {
+    
+    btc: 'BTCUSDT',
     aave: 'AAVEUSDT',
     ach: 'ACHUSDT',
     ada: 'ADAUSDT',
     //adx: 'ADXUSDT',
-    aergo: 'AERGOUSDT',
     ain: 'AINUSDT',
     algorand: 'ALGOUSDT',
     //aleph: 'AZEROUSDT',
     apt: 'APTUSDT',
     arb: 'ARBUSDT',
     aster: 'ASTERUSDT',
-    bas: 'BASUSDT',
+    //bas: 'BASUSDT', // volatilidade incompativel
     bat: 'BATUSDT',
     bnb: 'BNBUSDT',
     bonk: '1000BONKUSDT',
     coti: 'COTIUSDT',
-    cvx: 'CVXUSDT',
+    //cvx: 'CVXUSDT',
     dexe: 'DEXEUSDT',
     doge: 'DOGEUSDT',
     dot: 'DOTUSDT',
@@ -137,7 +138,7 @@ const cryptSymbols = {
     fet: 'FETUSDT',
     hbar: 'HBARUSDT',
     idol: 'IDOLUSDT',
-    jto: 'JTOUSDT',
+    //jto: 'JTOUSDT', // poucas entradas e takes
     jup: 'JUPUSDT',
     kaito: 'KAITOUSDT',
     layer: 'LAYERUSDT',
@@ -145,7 +146,6 @@ const cryptSymbols = {
     //lilpepe: 'LILPEPEUSDT',
     link: 'LINKUSDT',
     m: 'MUSDT',
-    //matic: 'MATICUSDT',
     nmr: 'NMRUSDT',
     nxpc: 'NXPCUSDT',
     //ocean: 'OCEANUSDT',
@@ -153,9 +153,10 @@ const cryptSymbols = {
     op: 'OPUSDT',
     paxg: 'PAXGUSDT',
     pepe: '1000PEPEUSDT',
+    pol: 'POLUSDT',
     pump: 'PUMPUSDT',
     pyth: 'PYTHUSDT',
-    //render: 'RNDRUSDT',
+    render: 'RENDERUSDT',
     //rexas: 'RXSUSDT',
     sand: 'SANDUSDT',
     sei: 'SEIUSDT',
@@ -166,15 +167,14 @@ const cryptSymbols = {
     syrup: 'SYRUPUSDT',
     ta: 'TAUSDT',
     tia: 'TIAUSDT',
-    ton: 'TONUSDT',
-    trx: 'TRXUSDT',
+    //trx: 'TRXUSDT', // poucas vol
     uni: 'UNIUSDT',
     vet: 'VETUSDT',
     virtual: 'VIRTUALUSDT',
     w: 'WUSDT',
     wld: 'WLDUSDT',
     wlfi: 'WLFIUSDT',
-    xpl: 'XPLUSDT',
+    //xpl: 'XPLUSDT',
     xrp: 'XRPUSDT'
 };
 
