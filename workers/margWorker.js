@@ -6,7 +6,6 @@ const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const https = require('https');
 
 const {
     parentPort
@@ -55,105 +54,6 @@ axios.defaults.timeout =
     GLOBAL_AXIOS_TIMEOUT;
 
 // ============================================================
-// INTERNET
-// ============================================================
-
-function possuiInternet(timeout = 5000) {
-
-    return new Promise((resolve) => {
-
-        const req =
-            https.get(
-                'https://fapi.binance.com/fapi/v1/time',
-                {
-                    timeout
-                },
-                (res) => {
-
-                    res.resume();
-
-                    // Qualquer resposta HTTP significa
-                    // que existe conexão.
-                    resolve(
-                        res.statusCode >= 200 &&
-                        res.statusCode < 500
-                    );
-
-                }
-            );
-
-        req.on(
-            'error',
-            () => resolve(false)
-        );
-
-        req.on(
-            'timeout',
-            () => {
-
-                req.destroy();
-
-                resolve(false);
-
-            }
-        );
-
-    });
-
-}
-
-async function verificarInternet() {
-
-    const online =
-        await possuiInternet();
-
-    if (!online) {
-
-        console.log(
-            `[${new Date().toISOString()}] ` +
-            `Sem conexão com a internet. ` +
-            `Encerrando worker...`
-        );
-
-        if (parentPort) {
-
-            parentPort.postMessage({
-
-                tipo:
-                    'SEM_INTERNET',
-
-                reiniciarEm:
-                    5 * 60 * 1000
-
-            });
-
-        }
-
-        // Dá um pequeno tempo para a mensagem
-        // chegar ao processo principal.
-        setTimeout(
-            () => {
-                process.exit(1);
-            },
-            100
-        );
-
-        return false;
-
-    }
-
-    setTimeout(
-        () => {
-            verificarInternet();
-        },
-        30000
-    );
-
-    return true;
-
-}
-
-// ============================================================
 // CACHE
 // ============================================================
 
@@ -163,11 +63,7 @@ const CACHE_DIR =
         'cache'
     );
 
-if (
-    !fs.existsSync(
-        CACHE_DIR
-    )
-) {
+if (!fs.existsSync(CACHE_DIR)) {
 
     fs.mkdirSync(
         CACHE_DIR,
@@ -175,7 +71,6 @@ if (
             recursive: true
         }
     );
-
 }
 
 // ============================================================
@@ -202,21 +97,9 @@ let offset = 0;
 
 let workerRunning = false;
 
-// Controle do último estado realmente processado
-// pelo Telegram.
-let ultimoEstadoTelegram = null;
-
 let ultimoTextoTelegram = null;
 
 let ultimoEnvioTelegram = 0;
-
-// ============================================================
-// RATE LIMIT TELEGRAM
-// ============================================================
-
-// Timestamp até quando o Telegram determinou
-// que devemos aguardar.
-let telegramBloqueadoAte = 0;
 
 // ============================================================
 // LOG
@@ -538,57 +421,7 @@ async function telegramRequest(
             '[margWorker] TELEGRAM_TOKEN não configurado.'
         );
 
-        return {
-
-            ok: false,
-
-            type:
-                'configuration',
-
-            errorCode:
-                null,
-
-            description:
-                'TELEGRAM_TOKEN não configurado.'
-
-        };
-
-    }
-
-    // ========================================================
-    // RESPEITAR RATE LIMIT
-    // ========================================================
-
-    if (
-        Date.now() <
-        telegramBloqueadoAte
-    ) {
-
-        const restante =
-            Math.ceil(
-                (
-                    telegramBloqueadoAte -
-                    Date.now()
-                ) / 1000
-            );
-
-        return {
-
-            ok: false,
-
-            type:
-                'rate_limit',
-
-            errorCode:
-                429,
-
-            description:
-                'Telegram temporariamente bloqueado.',
-
-            retryAfter:
-                restante
-
-        };
+        return null;
 
     }
 
@@ -596,19 +429,14 @@ async function telegramRequest(
 
         const response =
             await axios({
-
-                method:
-                    'POST',
+                method: 'POST',
 
                 url:
                     `${TELEGRAM_API}/${method}`,
 
-                data:
-                    payload,
+                data: payload,
 
-                timeout:
-                    5000
-
+                timeout: 5000
             });
 
         if (
@@ -616,327 +444,28 @@ async function telegramRequest(
             response.data.ok
         ) {
 
-            return {
-
-                ok:
-                    true,
-
-                result:
-                    response.data.result
-
-            };
-
-        }
-
-        const errorCode =
-            response.data?.error_code ??
-            null;
-
-        const description =
-            response.data?.description ??
-            'Erro desconhecido do Telegram.';
-
-        const retryAfter =
-            Number(
-                response.data?.parameters?.retry_after
-            ) || 0;
-
-        // ====================================================
-        // RATE LIMIT
-        // ====================================================
-
-        if (
-            errorCode === 429
-        ) {
-
-            const segundos =
-                retryAfter > 0
-                    ? retryAfter
-                    : 60;
-
-            telegramBloqueadoAte =
-                Date.now() +
-                (
-                    segundos *
-                    1000
-                );
-
-            console.warn(
-                `[margWorker] ⚠️ Telegram 429. ` +
-                `Aguardando ${segundos}s ` +
-                `(${(segundos / 60).toFixed(1)} min).`
-            );
+            return response.data.result;
 
         }
 
         console.error(
-            `[margWorker] Telegram ${method}:`,
+            '[margWorker] Erro Telegram:',
             response.data
         );
 
-        return {
-
-            ok:
-                false,
-
-            type:
-                errorCode === 429
-                    ? 'rate_limit'
-                    : 'telegram',
-
-            errorCode,
-
-            description,
-
-            retryAfter
-
-        };
+        return null;
 
     } catch (error) {
 
-        const errorData =
-            error.response?.data;
-
-        const errorCode =
-            errorData?.error_code ??
-            error.response?.status ??
-            null;
-
-        const description =
-            errorData?.description ||
-            error.message ||
-            'Erro desconhecido.';
-
-        const retryAfter =
-            Number(
-                errorData?.parameters?.retry_after
-            ) || 0;
-
-        // ====================================================
-        // RATE LIMIT
-        // ====================================================
-
-        if (
-            errorCode === 429
-        ) {
-
-            const segundos =
-                retryAfter > 0
-                    ? retryAfter
-                    : 60;
-
-            telegramBloqueadoAte =
-                Date.now() +
-                (
-                    segundos *
-                    1000
-                );
-
-            console.warn(
-                `[margWorker] ⚠️ Telegram 429. ` +
-                `retry_after=${segundos}s. ` +
-                `Nenhuma nova requisição será feita ` +
-                `até o desbloqueio.`
-            );
-
-        }
-
         console.error(
             `[margWorker] Telegram ${method}:`,
-            errorData ||
+            error.response?.data ||
             error.message
         );
 
-        return {
-
-            ok:
-                false,
-
-            type:
-                errorCode === 429
-                    ? 'rate_limit'
-                    : 'network',
-
-            errorCode,
-
-            description,
-
-            retryAfter,
-
-            networkCode:
-                error.code || null
-
-        };
+        return null;
 
     }
-
-}
-
-// ============================================================
-// VERIFICAR SE MENSAGEM REALMENTE NÃO EXISTE
-// ============================================================
-
-function telegramMensagemNaoEncontrada(
-    resposta
-) {
-
-    if (
-        !resposta ||
-        resposta.ok
-    ) {
-
-        return false;
-
-    }
-
-    const description =
-        String(
-            resposta.description ||
-            ''
-        ).toLowerCase();
-
-    return (
-
-        description.includes(
-            'message to edit not found'
-        ) ||
-
-        description.includes(
-            'message identifier is not specified'
-        ) ||
-
-        description.includes(
-            'message not found'
-        )
-
-    );
-
-}
-
-// ============================================================
-// VERIFICAR MENSAGEM NÃO MODIFICADA
-// ============================================================
-
-function telegramMensagemNaoModificada(
-    resposta
-) {
-
-    if (
-        !resposta ||
-        resposta.ok
-    ) {
-
-        return false;
-
-    }
-
-    const description =
-        String(
-            resposta.description ||
-            ''
-        ).toLowerCase();
-
-    return (
-        description.includes(
-            'message is not modified'
-        )
-    );
-
-}
-
-// ============================================================
-// VERIFICAR ERRO TEMPORÁRIO
-// ============================================================
-
-function telegramErroTemporario(
-    resposta
-) {
-
-    if (
-        !resposta ||
-        resposta.ok
-    ) {
-
-        return false;
-
-    }
-
-    const code =
-        Number(
-            resposta.errorCode
-        );
-
-    const description =
-        String(
-            resposta.description ||
-            ''
-        ).toLowerCase();
-
-    const networkCode =
-        String(
-            resposta.networkCode ||
-            ''
-        ).toUpperCase();
-
-    // --------------------------------------------------------
-    // Rate limit
-    // --------------------------------------------------------
-
-    if (
-        code === 429
-    ) {
-
-        return true;
-
-    }
-
-    // --------------------------------------------------------
-    // Erros de servidor Telegram
-    // --------------------------------------------------------
-
-    if (
-        code >= 500 &&
-        code <= 599
-    ) {
-
-        return true;
-
-    }
-
-    // --------------------------------------------------------
-    // Erros comuns de rede
-    // --------------------------------------------------------
-
-    if (
-        networkCode === 'ECONNRESET' ||
-        networkCode === 'ETIMEDOUT' ||
-        networkCode === 'ECONNABORTED' ||
-        networkCode === 'EAI_AGAIN' ||
-        networkCode === 'ENOTFOUND' ||
-        networkCode === 'EPIPE'
-    ) {
-
-        return true;
-
-    }
-
-    // --------------------------------------------------------
-    // Descrições de timeout/conexão
-    // --------------------------------------------------------
-
-    if (
-        description.includes('timeout') ||
-        description.includes('timed out') ||
-        description.includes('network') ||
-        description.includes('socket') ||
-        description.includes('connection')
-    ) {
-
-        return true;
-
-    }
-
-    return false;
 
 }
 
@@ -1000,10 +529,8 @@ async function carregarUsuariosTelegram() {
                     ) {
 
                         return {
-
                             chatId:
                                 String(user)
-
                         };
 
                     }
@@ -1034,12 +561,9 @@ async function carregarUsuariosTelegram() {
                     }
 
                     return {
-
                         ...user,
-
                         chatId:
                             String(chatId)
-
                     };
 
                 })
@@ -1077,21 +601,16 @@ async function carregarUsuariosTelegram() {
                                 key;
 
                             return {
-
                                 ...user,
-
                                 chatId:
                                     String(chatId)
-
                             };
 
                         }
 
                         return {
-
                             chatId:
                                 String(key)
-
                         };
 
                     }
@@ -1186,7 +705,6 @@ async function salvarTelegramMarginMessages(
     try {
 
         await fs.promises.writeFile(
-
             TELEGRAM_MARGIN_MESSAGES_FILE,
 
             JSON.stringify(
@@ -1196,7 +714,6 @@ async function salvarTelegramMarginMessages(
             ),
 
             'utf8'
-
         );
 
         return true;
@@ -1355,15 +872,9 @@ function montarMensagemMargem(
         );
 
     return (
-
         `━━━━━━━━━━━━━━━\n` +
-
         `💰 <b>STATUS DA MARGEM</b>\n` +
-
         `━━━━━━━━━━━━━━━\n\n` +
-
-        `🎯 <b>Saldo base:</b> ` +
-        `${formatarDinheiro(data.baseBalance)}\n\n` +
 
         `💵 <b>Margem:</b> ` +
         `${formatarDinheiro(data.marginBalance)}\n` +
@@ -1380,10 +891,10 @@ function montarMensagemMargem(
         `📈 <b>Variação real:</b> ` +
         `${variationReal}\n\n` +
 
-        `🔼 <b>Máximo:</b> ` +
+        `🔺 <b>Máximo:</b> ` +
         `${maxPercent}\n` +
 
-        `🔽 <b>Mínimo:</b> ` +
+        `🔻 <b>Mínimo:</b> ` +
         `${minPercent}\n\n` +
 
         `🔄 <b>Reinícios:</b> ` +
@@ -1402,7 +913,6 @@ function montarMensagemMargem(
         `${data.updatedAtFormatted}\n` +
 
         `━━━━━━━━━━━━━━━`
-
     );
 
 }
@@ -1441,16 +951,6 @@ function statusMargemValido(
 
     }
 
-    if (
-        !numeroValido(
-            data.baseBalance
-        )
-    ) {
-
-        return false;
-
-    }
-
     return true;
 
 }
@@ -1478,35 +978,7 @@ async function atualizarMensagemMargemTelegram(
     ) {
 
         console.log(
-            '[margWorker] Dados inválidos. ' +
-            'Telegram não atualizado.'
-        );
-
-        return;
-
-    }
-
-    // ========================================================
-    // VERIFICAR RATE LIMIT ANTES DE TUDO
-    // ========================================================
-
-    if (
-        Date.now() <
-        telegramBloqueadoAte
-    ) {
-
-        const restante =
-            Math.ceil(
-                (
-                    telegramBloqueadoAte -
-                    Date.now()
-                ) / 1000
-            );
-
-        console.log(
-            `[margWorker] Telegram em rate limit. ` +
-            `Nenhuma atualização será enviada. ` +
-            `Restam ${restante}s.`
+            '[margWorker] Dados inválidos. Telegram não atualizado.'
         );
 
         return;
@@ -1516,73 +988,26 @@ async function atualizarMensagemMargemTelegram(
     const agora =
         Date.now();
 
-    // ========================================================
-    // ESTADO REAL DA MARGEM
-    //
-    // O horário NÃO entra aqui.
-    //
-    // Isso evita editar a mensagem somente porque
-    // o relógio mudou.
-    // ========================================================
+    const texto =
+        montarMensagemMargem(
+            data
+        );
 
-    const estadoTelegram =
-        JSON.stringify({
-
-            baseBalance:
-                data.baseBalance,
-
-            walletBalance:
-                data.walletBalance,
-
-            marginBalance:
-                data.marginBalance,
-
-            availableBalance:
-                data.availableBalance,
-
-            variation:
-                data.variation,
-
-            variationReal:
-                data.variationReal,
-
-            maxPercent:
-                data.maxPercent,
-
-            minPercent:
-                data.minPercent,
-
-            resetCount:
-                data.resetCount,
-
-            positiveCount:
-                data.positiveCount,
-
-            negativeCount:
-                data.negativeCount,
-
-            lastResult:
-                data.lastResult
-
-        });
-
-    // ========================================================
-    // EVITAR EDIÇÃO DESNECESSÁRIA
-    // ========================================================
+    // --------------------------------------------------------
+    // Evita chamadas desnecessárias
+    // --------------------------------------------------------
 
     if (
-        estadoTelegram ===
-        ultimoEstadoTelegram
+        texto ===
+        ultimoTextoTelegram &&
+        agora -
+        ultimoEnvioTelegram <
+        9000
     ) {
 
         return;
 
     }
-
-    const texto =
-        montarMensagemMargem(
-            data
-        );
 
     const usuarios =
         await carregarUsuariosTelegram();
@@ -1600,13 +1025,6 @@ async function atualizarMensagemMargemTelegram(
 
     let alterou =
         false;
-
-    let telegramAtualizado =
-        false;
-
-    // ========================================================
-    // USUÁRIOS
-    // ========================================================
 
     for (
         const user of usuarios
@@ -1627,38 +1045,11 @@ async function atualizarMensagemMargemTelegram(
 
         }
 
-        // ====================================================
-        // SE O TELEGRAM ENTROU EM RATE LIMIT DURANTE O LOOP
-        // ====================================================
-
-        if (
-            Date.now() <
-            telegramBloqueadoAte
-        ) {
-
-            const restante =
-                Math.ceil(
-                    (
-                        telegramBloqueadoAte -
-                        Date.now()
-                    ) / 1000
-                );
-
-            console.warn(
-                `[margWorker] Telegram entrou em rate limit ` +
-                `durante o processamento. ` +
-                `Interrompendo envio. Restam ${restante}s.`
-            );
-
-            break;
-
-        }
-
         const registro =
             messages[chatId];
 
         // ====================================================
-        // TENTAR EDITAR A MENSAGEM EXISTENTE
+        // TENTAR EDITAR
         // ====================================================
 
         if (
@@ -1666,11 +1057,10 @@ async function atualizarMensagemMargemTelegram(
             registro.messageId
         ) {
 
-            const respostaEdicao =
+            const resultado =
                 await telegramRequest(
                     'editMessageText',
                     {
-
                         chat_id:
                             chatId,
 
@@ -1685,17 +1075,11 @@ async function atualizarMensagemMargemTelegram(
 
                         disable_web_page_preview:
                             true
-
                     }
                 );
 
-            // ------------------------------------------------
-            // EDITOU COM SUCESSO
-            // ------------------------------------------------
-
             if (
-                respostaEdicao &&
-                respostaEdicao.ok
+                resultado
             ) {
 
                 messages[chatId] = {
@@ -1711,165 +1095,29 @@ async function atualizarMensagemMargemTelegram(
                 alterou =
                     true;
 
-                telegramAtualizado =
-                    true;
-
-                console.log(
-                    `[margWorker] Mensagem ` +
-                    `${registro.messageId} atualizada ` +
-                    `para ${chatId}.`
-                );
-
                 continue;
 
             }
 
             // ------------------------------------------------
-            // MENSAGEM NÃO MODIFICADA
+            // Mensagem provavelmente apagada
             // ------------------------------------------------
 
-            if (
-                telegramMensagemNaoModificada(
-                    respostaEdicao
-                )
-            ) {
+            delete messages[chatId];
 
-                messages[chatId] = {
-
-                    messageId:
-                        registro.messageId,
-
-                    updatedAt:
-                        Date.now()
-
-                };
-
-                alterou =
-                    true;
-
-                telegramAtualizado =
-                    true;
-
-                console.log(
-                    `[margWorker] Mensagem ` +
-                    `${registro.messageId} já possuía ` +
-                    `o mesmo conteúdo.`
-                );
-
-                continue;
-
-            }
-
-            // ------------------------------------------------
-            // RATE LIMIT
-            //
-            // NÃO apagar messageId.
-            // NÃO criar mensagem nova.
-            // INTERROMPER o loop.
-            // ------------------------------------------------
-
-            if (
-                respostaEdicao &&
-                Number(
-                    respostaEdicao.errorCode
-                ) === 429
-            ) {
-
-                console.warn(
-                    `[margWorker] ⚠️ Rate limit Telegram ` +
-                    `para ${chatId}. ` +
-                    `MessageId preservado.`
-                );
-
-                break;
-
-            }
-
-            // ------------------------------------------------
-            // MENSAGEM REALMENTE NÃO ENCONTRADA
-            //
-            // SOMENTE aqui podemos criar outra.
-            // ------------------------------------------------
-
-            if (
-                telegramMensagemNaoEncontrada(
-                    respostaEdicao
-                )
-            ) {
-
-                console.log(
-                    `[margWorker] Mensagem ` +
-                    `${registro.messageId} não encontrada ` +
-                    `para ${chatId}. ` +
-                    `Será criada uma nova.`
-                );
-
-                delete messages[chatId];
-
-                alterou =
-                    true;
-
-            }
-
-            // ------------------------------------------------
-            // ERRO TEMPORÁRIO
-            //
-            // NÃO apagar messageId.
-            // NÃO criar mensagem nova.
-            // ------------------------------------------------
-
-            else if (
-                telegramErroTemporario(
-                    respostaEdicao
-                )
-            ) {
-
-                console.log(
-                    `[margWorker] ⚠️ Falha temporária ao ` +
-                    `editar mensagem ${registro.messageId} ` +
-                    `para ${chatId}. ` +
-                    `MessageId será preservado.`
-                );
-
-                continue;
-
-            }
-
-            // ------------------------------------------------
-            // ERRO DESCONHECIDO
-            //
-            // NÃO criar nova mensagem.
-            // ------------------------------------------------
-
-            else {
-
-                console.log(
-                    `[margWorker] ⚠️ Falha ao editar mensagem ` +
-                    `${registro.messageId} para ${chatId}. ` +
-                    `MessageId preservado.`
-                );
-
-                continue;
-
-            }
+            alterou =
+                true;
 
         }
 
         // ====================================================
         // CRIAR NOVA MENSAGEM
-        //
-        // Só acontece quando:
-        //
-        // 1. Não havia messageId salvo; OU
-        // 2. Telegram confirmou que a mensagem anterior
-        //    realmente não existe.
         // ====================================================
 
         const novaMensagem =
             await telegramRequest(
                 'sendMessage',
                 {
-
                     chat_id:
                         chatId,
 
@@ -1881,50 +1129,18 @@ async function atualizarMensagemMargemTelegram(
 
                     disable_web_page_preview:
                         true
-
                 }
             );
 
-        // ----------------------------------------------------
-        // RATE LIMIT
-        // ----------------------------------------------------
-
         if (
             novaMensagem &&
-            Number(
-                novaMensagem.errorCode
-            ) === 429
+            novaMensagem.message_id
         ) {
-
-            console.warn(
-                `[margWorker] ⚠️ Rate limit ao criar ` +
-                `mensagem para ${chatId}. ` +
-                `Nenhuma nova tentativa será feita ` +
-                `neste ciclo.`
-            );
-
-            break;
-
-        }
-
-        // ----------------------------------------------------
-        // NOVA MENSAGEM CRIADA
-        // ----------------------------------------------------
-
-        if (
-            novaMensagem &&
-            novaMensagem.ok &&
-            novaMensagem.result &&
-            novaMensagem.result.message_id
-        ) {
-
-            const novoMessageId =
-                novaMensagem.result.message_id;
 
             messages[chatId] = {
 
                 messageId:
-                    novoMessageId,
+                    novaMensagem.message_id,
 
                 updatedAt:
                     Date.now()
@@ -1934,28 +1150,14 @@ async function atualizarMensagemMargemTelegram(
             alterou =
                 true;
 
-            telegramAtualizado =
-                true;
-
             console.log(
-                `[margWorker] Nova mensagem de margem criada ` +
-                `para ${chatId}. ID=${novoMessageId}`
-            );
-
-        } else {
-
-            console.log(
-                `[margWorker] Não foi possível criar nova ` +
-                `mensagem para ${chatId}.`
+                `[margWorker] Mensagem de margem criada para ${chatId}. ` +
+                `ID=${novaMensagem.message_id}`
             );
 
         }
 
     }
-
-    // ========================================================
-    // SALVAR IDS
-    // ========================================================
 
     if (
         alterou
@@ -1967,25 +1169,11 @@ async function atualizarMensagemMargemTelegram(
 
     }
 
-    // ========================================================
-    // SÓ MARCAR O ESTADO COMO PROCESSADO SE PELO MENOS
-    // UMA OPERAÇÃO TELEGRAM FOI REALMENTE CONCLUÍDA.
-    // ========================================================
+    ultimoTextoTelegram =
+        texto;
 
-    if (
-        telegramAtualizado
-    ) {
-
-        ultimoEstadoTelegram =
-            estadoTelegram;
-
-        ultimoTextoTelegram =
-            texto;
-
-        ultimoEnvioTelegram =
-            agora;
-
-    }
+    ultimoEnvioTelegram =
+        agora;
 
 }
 
@@ -2013,6 +1201,17 @@ async function getBalance() {
             return null;
 
         }
+
+        // ====================================================
+        // Binance /fapi/v2/account normalmente retorna:
+        //
+        // {
+        //   totalWalletBalance,
+        //   totalMarginBalance,
+        //   availableBalance,
+        //   assets: [...]
+        // }
+        // ====================================================
 
         let usdt = null;
 
@@ -2043,6 +1242,10 @@ async function getBalance() {
                 );
 
         }
+
+        // ====================================================
+        // Se encontrou USDT
+        // ====================================================
 
         if (
             usdt
@@ -2086,6 +1289,10 @@ async function getBalance() {
             };
 
         }
+
+        // ====================================================
+        // Fallback para os campos totais da conta
+        // ====================================================
 
         if (
             !Array.isArray(
@@ -2223,60 +1430,16 @@ function normalizarResetData(
 }
 
 // ============================================================
-// CRIAR NOVO SALDO BASE
-// ============================================================
-
-function criarNovoOldBalance(
-    balance
-) {
-
-    const agora =
-        Date.now();
-
-    return {
-
-        walletBalance:
-            balance.walletBalance,
-
-        marginBalance:
-            balance.marginBalance,
-
-        availableBalance:
-            balance.availableBalance,
-
-        percent:
-            0,
-
-        maxPercent:
-            0,
-
-        minPercent:
-            0,
-
-        lastUpdate:
-            formatTime(
-                agora
-            ),
-
-        resetAt:
-            agora,
-
-        resetAtFormatted:
-            formatTime(
-                agora
-            )
-
-    };
-
-}
-
-// ============================================================
 // MONITORAR MARGEM
 // ============================================================
 
 async function monitorarMargem() {
 
     try {
+
+        // ====================================================
+        // HISTÓRICO
+        // ====================================================
 
         let balanceHist =
             await carregarCache(
@@ -2351,10 +1514,32 @@ async function monitorarMargem() {
             )
         ) {
 
-            oldBalance =
-                criarNovoOldBalance(
-                    balance
-                );
+            oldBalance = {
+
+                walletBalance:
+                    balance.walletBalance,
+
+                marginBalance:
+                    balance.marginBalance,
+
+                availableBalance:
+                    balance.availableBalance,
+
+                percent:
+                    0,
+
+                maxPercent:
+                    0,
+
+                minPercent:
+                    0,
+
+                lastUpdate:
+                    formatTime(
+                        Date.now()
+                    )
+
+            };
 
             await salvarCache(
                 oldBalance,
@@ -2362,8 +1547,7 @@ async function monitorarMargem() {
             );
 
             console.log(
-                '[margWorker] Saldo base inicializado: ' +
-                `${oldBalance.walletBalance}`
+                '[margWorker] oldBalance inicializado.'
             );
 
         }
@@ -2439,11 +1623,20 @@ async function monitorarMargem() {
         }
 
         // ====================================================
-        // ATUALIZAR DADOS DO CICLO
+        // ATUALIZAR OLD BALANCE
         // ====================================================
 
         oldBalance.percent =
             perc;
+
+        oldBalance.walletBalance =
+            balance.walletBalance;
+
+        oldBalance.marginBalance =
+            balance.marginBalance;
+
+        oldBalance.availableBalance =
+            balance.availableBalance;
 
         oldBalance.lastUpdate =
             formatTime(
@@ -2451,17 +1644,13 @@ async function monitorarMargem() {
             );
 
         // ====================================================
-        // SALVAR BALANCE ATUAL
+        // SALVAR BALANCE
         // ====================================================
 
         await salvarCache(
             balance,
             'Balance'
         );
-
-        // ====================================================
-        // SALVAR OLD BALANCE
-        // ====================================================
 
         await salvarCache(
             oldBalance,
@@ -2481,9 +1670,6 @@ async function monitorarMargem() {
                 formatTime(
                     Date.now()
                 ),
-
-            baseBalance:
-                oldBalance.walletBalance,
 
             walletBalance:
                 balance.walletBalance,
@@ -2570,12 +1756,6 @@ async function monitorarMargem() {
         // ====================================================
 
         const telegramData = {
-
-            baseBalance:
-                arredondar(
-                    oldBalance.walletBalance,
-                    2
-                ),
 
             walletBalance:
                 arredondar(
@@ -2678,11 +1858,6 @@ async function monitorarMargem() {
         );
 
         console.log(
-            `[margWorker] 🎯 Saldo base: ` +
-            `${oldBalance.walletBalance}`
-        );
-
-        console.log(
             `[margWorker] 💰 Margem: ` +
             `${balance.marginBalance}`
         );
@@ -2708,17 +1883,13 @@ async function monitorarMargem() {
         );
 
         console.log(
-            `[margWorker] 🔼 Máximo: ` +
-            `${Number(
-                oldBalance.maxPercent
-            ).toFixed(2)}%`
+            `[margWorker] 🔺 Máximo: ` +
+            `${Number(oldBalance.maxPercent).toFixed(2)}%`
         );
 
         console.log(
-            `[margWorker] 🔽 Mínimo: ` +
-            `${Number(
-                oldBalance.minPercent
-            ).toFixed(2)}%`
+            `[margWorker] 🔻 Mínimo: ` +
+            `${Number(oldBalance.minPercent).toFixed(2)}%`
         );
 
         console.log(
@@ -2740,6 +1911,10 @@ async function monitorarMargem() {
                 process.env.TPDIA ||
                 100
             );
+
+        // ====================================================
+        // VERIFICAR DISPARO
+        // ====================================================
 
         const atingiuLimite =
             perc <= SLDIA ||
@@ -2865,7 +2040,7 @@ async function monitorarMargem() {
         );
 
         // ====================================================
-        // TP >= 90%
+        // TAKE PROFIT >= 90%
         // ====================================================
 
         if (
@@ -2876,19 +2051,36 @@ async function monitorarMargem() {
                 '[margWorker] 🔥 Margem >= 90%.'
             );
 
-            oldBalance =
-                criarNovoOldBalance(
-                    balance
-                );
+            oldBalance = {
+
+                walletBalance:
+                    balance.walletBalance,
+
+                marginBalance:
+                    balance.marginBalance,
+
+                availableBalance:
+                    balance.availableBalance,
+
+                percent:
+                    0,
+
+                maxPercent:
+                    0,
+
+                minPercent:
+                    0,
+
+                lastUpdate:
+                    formatTime(
+                        Date.now()
+                    )
+
+            };
 
             await salvarCache(
                 oldBalance,
                 'oldBalance'
-            );
-
-            console.log(
-                `[margWorker] 🎯 Novo saldo base: ` +
-                `${oldBalance.walletBalance}`
             );
 
             return;
@@ -2924,20 +2116,18 @@ async function monitorarMargem() {
 
             }
 
-            oldBalance =
-                criarNovoOldBalance(
-                    balance
-                );
-
-            await salvarCache(
-                oldBalance,
-                'oldBalance'
-            );
-
-            console.log(
-                `[margWorker] 🎯 Novo saldo base após TP: ` +
-                `${oldBalance.walletBalance}`
-            );
+            /*
+             * IMPORTANTE:
+             *
+             * Seu api.js atual não possui uma função
+             * closeAllPositions().
+             *
+             * Portanto NÃO chamamos uma função inexistente.
+             *
+             * A rotina de fechamento global deverá ser
+             * executada pelo seu mecanismo existente de
+             * positionWorker/monitorWorker.
+             */
 
             return;
 
@@ -2972,20 +2162,10 @@ async function monitorarMargem() {
 
             }
 
-            oldBalance =
-                criarNovoOldBalance(
-                    balance
-                );
-
-            await salvarCache(
-                oldBalance,
-                'oldBalance'
-            );
-
-            console.log(
-                `[margWorker] 🎯 Novo saldo base após SL: ` +
-                `${oldBalance.walletBalance}`
-            );
+            /*
+             * Não chamamos closeAllPositions()
+             * porque essa função não existe no api.js.
+             */
 
             return;
 
@@ -3105,8 +2285,6 @@ enviarPai(
 // ============================================================
 // PRIMEIRO CICLO
 // ============================================================
-
-verificarInternet();
 
 startWorker();
 
