@@ -2274,6 +2274,90 @@ function criarNovoOldBalance(
 // MONITORAR MARGEM
 // ============================================================
 
+async function fecharTodasPosicoes() {
+  try {
+    let timestamp = Date.now() + offset;
+    const query = `timestamp=${timestamp}`;
+    const sign = assinatura(query);
+
+    // 1️⃣ Obter todas as posições
+    const { data: posicoes } = await axios.get(`${BASE_URL}/fapi/v2/positionRisk?${query}&signature=${sign}`, {
+      headers: { 'X-MBX-APIKEY': API_KEY }
+    });
+
+    for (const pos of posicoes) {
+      const quantidade = parseFloat(pos.positionAmt);
+      if (quantidade !== 0) {
+        // Detecta direção contrária
+        const side = quantidade > 0 ? 'SELL' : 'BUY';
+        const symbol = pos.symbol;
+
+        console.log(`Fechando ${symbol} - Qtd: ${quantidade} - Side: ${side}`);
+
+        const ordQuery = `symbol=${symbol}&side=${side}&type=MARKET&quantity=${Math.abs(quantidade)}&reduceOnly=true&timestamp=${timestamp}`;
+        const ordSign = assinatura(ordQuery);
+
+        // 2️⃣ Enviar ordem de fechamento
+        await axios.post(`${BASE_URL}/fapi/v1/order?${ordQuery}&signature=${ordSign}`, null, {
+          headers: { 'X-MBX-APIKEY': API_KEY }
+        });
+      }
+    }
+
+    console.log('✅ Todas as posições foram fechadas.');
+
+    return true;
+
+  } catch (erro) {
+    console.error('❌ Erro ao fechar posições:', erro.response?.data || erro.message);
+
+    return false;
+  }
+}
+
+async function transferir(asset, amount, type) {
+
+  /*
+
+MAIN_UMFUTURE : Spot -> USDⓈ-M Futures
+MAIN_FUNDING : Spot -> Funding
+UMFUTURE_MAIN : USDⓈ-M Futures -> Spot account
+UMFUTURE_FUNDING : USDⓈ-M Futures -> Funding
+FUNDING_MAIN : Funding -> Spot
+FUNDING_UMFUTURE : Funding -> USDⓈ-M Futures
+
+  */
+
+  let timestamp = Date.now() + offset;
+
+  const query = `type=${type}&asset=${asset}&amount=${amount}&timestamp=${timestamp}`;
+
+  const sign = assinatura(query);
+
+  const data = `${query}&signature=${sign}`;
+
+  const params = new URLSearchParams();
+  params.append("type", type);
+  params.append("asset", asset);
+  params.append("amount", amount);
+  params.append("timestamp", timestamp);
+  params.append("signature", sign);
+
+  try {
+
+    const res = await axios.post(`https://api.binance.com/sapi/v1/asset/transfer?`, params, {
+      headers: { 'X-MBX-APIKEY': API_KEY }
+    });
+
+    const tranId = res.data?.tranId || null;
+    console.log("✅ Transfer OK:", tranId);
+    return tranId; // 🔥 retorna só o ID da transação
+  } catch (err) {
+    console.error("❌ Erro:", err.response?.data || err.message);
+    return null; // 🔥 retorna null em caso de erro
+  }
+}
+
 async function monitorarMargem() {
 
     try {
@@ -2757,6 +2841,30 @@ async function monitorarMargem() {
         // ====================================================
         // REGISTRAR RESET
         // ====================================================
+
+      activatePause(30); // pausa por 30 min
+      let res = await fecharTodasPosicoes();
+      if (res == true) {
+
+        balance = await getBalance();
+
+        let capitalIni = oldBalance.walletBalance;
+        let pnlaReter = parseFloat(balance.marginBalance) - parseFloat(oldBalance.marginBalance);
+
+        //await transferir("USDT", capitalIni, 'UMFUTURE_MAIN');
+        let resTr = await transferir("USDT", pnlaReter, 'UMFUTURE_FUNDING');
+        if (resTr !== null) {
+
+        oldBalance.newBalance = toFixedNumber(balance.marginBalance, 2);
+        balanceHist.push(oldBalance);
+
+        balance = await getBalance();
+        await salvarCache(balance, 'oldBalance');
+        return;
+
+        }
+
+      }
 
         resetData.resetCount++;
 
