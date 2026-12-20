@@ -2844,6 +2844,9 @@ async function monitorarMargem() {
 
       activatePause(30); // pausa por 30 min
       let res = await fecharTodasPosicoes();
+
+      const resultado = await api.closeAllOpenPositions();
+      
       if (res == true) {
 
         balance = await getBalance();

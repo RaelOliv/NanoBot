@@ -650,7 +650,99 @@ async function setMargIsolated(symbol) {
     return privateFutCall2('/fapi/v1/marginType', timestamp, { symbol, marginType }, "POST");
 }
 
-module.exports = { time, depth, exchangeInfo, accountSnapshot, balance, accountFutures, klines, openOrders, allOrders, newOrderLimit, newOrderBuy, newOrderSell, newStopLossBuy, modifyStopLossBuy, newStopLossSell, modifyStopLossSell, newTakeProfitBuy, newTakeProfitSell, cancelOrder, cancelAllOrders, closePositionSell, closePositionBuy, closeAllsltpBySymbol, income, userTrades, newStopBuy, newStopSell, newTakeBuy, newTakeSell, getPositRisk, getMaxLeverage, setLeverage, setMargIsolated, getRateLimitStats, resetRateLimitStats, logRateLimitStats }
+
+async function closeAllOpenPositions() {
+    const results = [];
+
+    try {
+        // Consulta todas as posições Futures
+        const positions = await privateFutCall2(
+            '/fapi/v2/positionRisk',
+            Date.now(),
+            {},
+            'GET'
+        );
+
+        if (!Array.isArray(positions)) {
+            throw new Error('Falha ao consultar posições abertas.');
+        }
+
+        // Filtra somente posições efetivamente abertas
+        const openPositions = positions.filter(position =>
+            Number(position.positionAmt) !== 0
+        );
+
+        if (openPositions.length === 0) {
+            return {
+                success: true,
+                message: 'Nenhuma operação aberta encontrada.',
+                results
+            };
+        }
+
+        for (const position of openPositions) {
+            const quantity = Math.abs(Number(position.positionAmt));
+
+            const side = Number(position.positionAmt) > 0
+                ? 'SELL'
+                : 'BUY';
+
+            try {
+                const result = await privateFutCall2(
+                    '/fapi/v1/order',
+                    Date.now(),
+                    {
+                        symbol: position.symbol,
+                        side,
+                        type: 'MARKET',
+                        quantity: quantity.toString(),
+                        reduceOnly: 'true'
+                    },
+                    'POST'
+                );
+
+                results.push({
+                    symbol: position.symbol,
+                    positionAmt: position.positionAmt,
+                    side,
+                    quantity,
+                    success: Boolean(result && result.orderId),
+                    orderId: result?.orderId || null,
+                    response: result
+                });
+
+            } catch (error) {
+                results.push({
+                    symbol: position.symbol,
+                    quantity,
+                    side,
+                    success: false,
+                    error: error.message
+                });
+            }
+        }
+
+        return {
+            success: results.every(item => item.success),
+            totalPositions: openPositions.length,
+            closed: results.filter(item => item.success).length,
+            failed: results.filter(item => !item.success).length,
+            results
+        };
+
+    } catch (error) {
+        console.error('[closeAllOpenPositions]', error.message);
+
+        return {
+            success: false,
+            error: error.message,
+            results
+        };
+    }
+}
+
+
+module.exports = { time, depth, exchangeInfo, accountSnapshot, balance, accountFutures, klines, openOrders, allOrders, newOrderLimit, newOrderBuy, newOrderSell, newStopLossBuy, modifyStopLossBuy, newStopLossSell, modifyStopLossSell, newTakeProfitBuy, newTakeProfitSell, cancelOrder, cancelAllOrders, closePositionSell, closePositionBuy,closeAllOpenPositions, closeAllsltpBySymbol, income, userTrades, newStopBuy, newStopSell, newTakeBuy, newTakeSell, getPositRisk, getMaxLeverage, setLeverage, setMargIsolated, getRateLimitStats, resetRateLimitStats, logRateLimitStats }
 
 /*
 GET /sapi/v1/accountSnapshot (HMAC SHA256)
