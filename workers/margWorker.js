@@ -2847,6 +2847,8 @@ async function monitorarMargem() {
 
       const resultado = await api.closeAllOpenPositions();
       
+      /*
+      
       if (res == true) {
 
         balance = await getBalance();
@@ -2868,7 +2870,7 @@ async function monitorarMargem() {
         }
 
       }
-
+*/
         resetData.resetCount++;
 
         let resultado =
