@@ -2842,7 +2842,7 @@ async function monitorarMargem() {
         // REGISTRAR RESET
         // ====================================================
 
-      activatePause(30); // pausa por 30 min
+      //activatePause(30); // pausa por 30 min
       let res = await fecharTodasPosicoes();
 
       const resultadoCls = await api.closeAllOpenPositions();
@@ -2856,7 +2856,7 @@ async function monitorarMargem() {
         let capitalIni = oldBalance.walletBalance;
         let pnlaReter = parseFloat(balance.marginBalance) - parseFloat(oldBalance.marginBalance);
 
-        //await transferir("USDT", capitalIni, 'UMFUTURE_MAIN');
+        await transferir("USDT", capitalIni, 'UMFUTURE_MAIN');
         let resTr = await transferir("USDT", pnlaReter, 'UMFUTURE_FUNDING');
         if (resTr !== null) {
 
