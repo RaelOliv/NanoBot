@@ -2842,12 +2842,10 @@ async function monitorarMargem() {
         // REGISTRAR RESET
         // ====================================================
 
-      //activatePause(30); // pausa por 30 min
-      //let res = await fecharTodasPosicoes();
+      activatePause(30); // pausa por 30 min
+      let res = await fecharTodasPosicoes();
 
       const resultado = await api.closeAllOpenPositions();
-      
-      /*
       
       if (res == true) {
 
@@ -2870,7 +2868,7 @@ async function monitorarMargem() {
         }
 
       }
-*/
+
         resetData.resetCount++;
 
         let resultado =
