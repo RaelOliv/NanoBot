@@ -3227,10 +3227,9 @@ startWorker();
 // LOOP
 // ============================================================
 
-setInterval(
-    () => {
+setInterval( async () => {
 
-        startWorker();
+       await startWorker();
 
     },
     MONITOR_INTERVAL
