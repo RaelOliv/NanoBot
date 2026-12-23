@@ -3149,13 +3149,13 @@ async function sincronizarHorario() {
         }
 
     } catch (error) {
-
-        console.error(
-            '[margWorker] Erro horário Binance:',
-            error.message
-        );
-
-    }
+    console.error('[margWorker] Erro horário Binance:', {
+        status: error.response?.status,
+        data: error.response?.data,
+        headers: error.response?.headers,
+        message: error.message
+    });
+}
 
 }
 
